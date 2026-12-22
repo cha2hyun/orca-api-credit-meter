@@ -1,0 +1,15 @@
+# Orca가 만드는 파일과 설치한 패키지
+node_modules/
+.orca/
+
+# 키, 환경 설정, 로그
+.env
+.env.*
+*.enc
+*.key
+*.pem
+*.log
+
+# 운영체제
+.DS_Store
+Thumbs.db
