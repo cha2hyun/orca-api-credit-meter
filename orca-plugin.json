@@ -38,12 +38,6 @@
         "command": "press-openai"
       },
       {
-        "id": "refresh",
-        "icon": "refresh",
-        "tooltip": "전체 새로고침",
-        "command": "refresh-all"
-      },
-      {
         "id": "settings",
         "icon": "settings",
         "tooltip": "API 크레딧 설정 열기",

@@ -4,7 +4,7 @@ import type { MeterState, ServiceView } from './protocol'
 
 const base: ServiceView = {
   keyState: 'registered',
-  text: 'Claude $42.17 / ≈$57.83',
+  text: 'Claude $42.17 / ≈$57.83 · 12일 남음',
   tone: 'neutral',
   tooltip: '',
   details: [

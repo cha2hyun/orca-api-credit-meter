@@ -21,6 +21,7 @@ export type MeterStatus = {
   /** 지금 키와 지금 주기로 마지막에 성공한 조회. */
   reading: Reading | null
   failure: FailureKind | null
+  querying: boolean
 }
 
 type Run = { controller: AbortController; done: Promise<void> }
@@ -42,8 +43,11 @@ export class Meter {
   ) {}
 
   view(): ServiceView {
+    // 잠자기에서 깬 직후처럼 tick보다 먼저 불려도 끝난 주기의 금액과 날수를 내놓지 않는다.
+    this.followCycle()
     const { service, keyState, form, config, cycle, reading, failure } = this
-    return describe({ service, now: Date.now(), keyState, form, config, cycle, reading, failure })
+    const querying = this.run !== null
+    return describe({ service, now: Date.now(), keyState, form, config, cycle, reading, failure, querying })
   }
 
   get hasNoKey(): boolean {

@@ -7,6 +7,7 @@ import {
   type ServiceId,
   type ServiceView
 } from '../src/protocol'
+import { kstDay } from './cycle'
 import { checkKey, SECRET_NAMES } from './keys'
 import { Meter } from './meter'
 import { openSettingsPanel } from './open-panel'
@@ -20,10 +21,11 @@ const DONE: Outcome = { ok: true }
 let stop: (() => void) | undefined
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
-  const drawn = new Map<ServiceId | 'refresh', string>()
+  const drawn = new Map<ServiceId, string>()
   let encryption = await encryptionAvailable()
   let saving = 0
   let refreshing: Promise<unknown> | undefined
+  let today = kstDay(Date.now())
 
   const meterFor = (service: ServiceId): Meter =>
     new Meter(service, () => orca.secrets.get(SECRET_NAMES[service]), changed)
@@ -44,19 +46,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  function drawRefresh(): void {
-    draw(
-      'refresh',
-      refreshing
-        ? { tone: 'accent', tooltip: 'Claude와 OpenAI를 새로고침하는 중' }
-        : { tone: 'neutral', tooltip: '전체 새로고침' }
-    )
-  }
-
-  function draw(
-    id: ServiceId | 'refresh',
-    { text, tone, tooltip }: Pick<ServiceView, 'tone' | 'tooltip'> & { text?: string }
-  ): void {
+  function draw(id: ServiceId, { text, tone, tooltip }: ServiceView): void {
     const signature = JSON.stringify([text, tone, tooltip])
     if (drawn.get(id) === signature) {
       return
@@ -105,9 +95,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   async function refreshAll(): Promise<string> {
     refreshing ??= Promise.all(SERVICE_IDS.map((service) => meters[service].refresh())).finally(() => {
       refreshing = undefined
-      drawRefresh()
     })
-    drawRefresh()
     await refreshing
     return SERVICE_IDS.map((service) => meters[service].view().text).join(' · ')
   }
@@ -182,7 +170,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     loadSettings().catch(() => orca.log('설정을 읽지 못했습니다.'))
   })
-  const timer = setInterval(() => SERVICE_IDS.forEach((service) => meters[service].tick()), TICK_EVERY)
+  const timer = setInterval(() => {
+    SERVICE_IDS.forEach((service) => meters[service].tick())
+    // 남은 날수는 새로 조회하지 않아도 자정에 바뀐다.
+    if (today !== kstDay(Date.now())) {
+      today = kstDay(Date.now())
+      changed()
+    }
+  }, TICK_EVERY)
   stop = () => {
     clearInterval(timer)
     settingsChanged.dispose()

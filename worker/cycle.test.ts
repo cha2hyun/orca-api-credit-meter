@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { cycleAt, formatKst, parseKst, parseTime, type Renewal } from './cycle'
+import { cycleAt, formatKst, kstDay, parseKst, parseTime, type Renewal } from './cycle'
 
 const kst = (text: string): number => {
   const at = parseKst(text)
@@ -44,6 +44,19 @@ test('어느 날짜로 갱신해도 주기는 이어지고 31일을 넘지 않�
       assert.equal(cycleAt(end, renewal).start, end)
       now = end
     }
+  }
+})
+
+test('날수는 지난 시간이 아니라 한국 달력 날짜로 센다', () => {
+  for (const [from, to, days] of [
+    ['2030-12-18 00:00', '2030-12-18 23:59', 0],
+    ['2030-12-18 23:59', '2030-12-19 00:00', 1],
+    ['2030-12-18 08:59', '2030-12-18 09:00', 0],
+    ['2030-12-31 23:59', '2031-01-01 00:00', 1],
+    ['2027-02-27 12:00', '2027-03-01 00:00', 2],
+    ['2028-02-27 12:00', '2028-03-01 00:00', 3]
+  ] as const) {
+    assert.equal(kstDay(kst(to)) - kstDay(kst(from)), days, `${from} ~ ${to}`)
   }
 })
 

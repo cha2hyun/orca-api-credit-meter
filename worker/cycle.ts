@@ -1,6 +1,7 @@
 // 결제 주기 계산. 갱신 시각은 모두 한국 시간이며, 한국은 서머타임이 없어 UTC+9로 고정한다.
 export const MINUTE = 60_000
 export const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 const KST = 9 * HOUR
 
 export type Renewal = {
@@ -34,6 +35,11 @@ export function cycleAt(now: number, renewal: Renewal): Cycle {
   return first !== null && first > cycle.start && first < cycle.end
     ? { start: first, end: cycle.end }
     : cycle
+}
+
+/** 한국 날짜의 일련번호. 두 시각의 차이가 달력 날수다. */
+export function kstDay(at: number): number {
+  return Math.floor((at + KST) / DAY)
 }
 
 export function parseTime(text: string): { hour: number; minute: number } | null {
