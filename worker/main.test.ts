@@ -102,6 +102,12 @@ function bar(id: ServiceId): Item {
   assert.ok(last, `${id} 상태바 갱신 없음`)
   return last
 }
+const asked = (service: ServiceId): number => requests.filter((request) => request.service === service).length
+function refreshItem(): Omit<Item, 'text'> {
+  const declared = manifest.contributes.statusBarItems.find(({ id }: Item) => id === 'refresh')
+  const updates = worker!.host.callsOf('statusBar.update').map((params) => params as Item)
+  return Object.assign({ tone: 'neutral' }, declared, ...updates.filter(({ id }) => id === 'refresh'))
+}
 function assertNoKeyLeak(): void {
   const { host, logs, posts } = worker!
   const outside = host.calls.filter(({ method }) => !method.startsWith('secrets.'))
@@ -161,6 +167,106 @@ test('등록된 항목을 누르면 바로 다시 조회한다', async () => {
   assert.equal(await worker!.command('press-claude'), 'Claude $20.00 / ≈$80.00')
   assert.equal(requests.filter(({ service }) => service === 'claude').length, 2)
   assert.equal(requests.filter(({ service }) => service === 'openai').length, 1)
+})
+
+test('전체 새로고침 아이콘은 톱니바퀴 바로 왼쪽에 있고 명령과 이어진다', async () => {
+  const { statusBarItems, commands } = manifest.contributes
+  assert.deepEqual(statusBarItems.map(({ id }: Item) => id), ['claude', 'openai', 'refresh', 'settings'])
+  assert.deepEqual(statusBarItems[2], {
+    id: 'refresh',
+    icon: 'refresh',
+    tooltip: '전체 새로고침',
+    command: 'refresh-all'
+  })
+  assert.ok(commands.some(({ id }: Item) => id === 'refresh-all'))
+  await start(both)
+  assert.equal(await worker!.command('refresh-all'), 'Claude $12.34 / ≈$87.66 · OpenAI $50.00 / ≈$50.00')
+  assert.deepEqual(worker!.refusals, [])
+})
+
+test('전체 새로고침은 기존 금액을 둔 채 두 서비스를 함께 조회하고, 끝나면 표시를 되돌린다', async () => {
+  await start(both)
+  answer = () => undefined
+  const pressed = worker!.command('refresh-all')
+  await settle()
+  assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
+  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00')
+  assert.equal(refreshItem().tone, 'accent')
+  assert.match(refreshItem().tooltip, /새로고침하는 중/)
+  requests.slice(2).forEach(spent(20, 60))
+  assert.equal(await pressed, 'Claude $20.00 / ≈$80.00 · OpenAI $60.00 / ≈$40.00')
+  assert.equal(bar('claude').text, 'Claude $20.00 / ≈$80.00')
+  assert.equal(bar('openai').text, 'OpenAI $60.00 / ≈$40.00')
+  assert.equal(refreshItem().tone, 'neutral')
+  assert.equal(refreshItem().tooltip, '전체 새로고침')
+  assertNoKeyLeak()
+})
+
+test('전체 연타와 개별·패널·자동 갱신이 겹쳐도 서비스마다 한 번만 조회한다', async () => {
+  await start(both)
+  answer = () => undefined
+  await pass(10 * MINUTE)
+  assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
+  const pressed = ['refresh-all', 'refresh-all', 'press-claude', 'press-openai', 'refresh-all'].map((id) =>
+    worker!.command(id)
+  )
+  const fromPanel = worker!.request('meter.refresh', { service: 'claude' })
+  await pass(MINUTE)
+  assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
+
+  // Claude만 끝나고 OpenAI를 기다리는 동안 또 눌러도 Claude를 다시 조회하지 않는다.
+  requests.filter(({ service }) => service === 'claude').at(-1)?.reply(claudeSpent(20))
+  await settle()
+  assert.equal(bar('claude').text, 'Claude $20.00 / ≈$80.00')
+  pressed.push(worker!.command('refresh-all'))
+  await settle()
+  assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
+  assert.equal(refreshItem().tone, 'accent')
+
+  requests.filter(({ service }) => service === 'openai').at(-1)?.reply(openaiSpent(60))
+  await Promise.all([...pressed, fromPanel])
+  assert.equal(refreshItem().tone, 'neutral')
+  answer = spent(21, 61)
+  await worker!.command('refresh-all')
+  assert.deepEqual([asked('claude'), asked('openai')], [3, 3])
+})
+
+test('전체 새로고침 뒤에도 자동 갱신은 마지막 조회부터 10분 간격이다', async () => {
+  await start(both)
+  await pass(5 * MINUTE)
+  await worker!.command('refresh-all')
+  assert.equal(requests.length, 4)
+  await pass(9 * MINUTE)
+  assert.equal(requests.length, 4)
+  await pass(MINUTE)
+  assert.equal(requests.length, 6)
+})
+
+test('전체 새로고침에서 한쪽이 실패해도 다른 쪽은 갱신하고 실패한 쪽은 이전 금액을 남긴다', async () => {
+  for (const failing of ['claude', 'openai'] as const) {
+    answer = spent(12.34, 50)
+    await start(both)
+    answer = (request) =>
+      request.service === failing ? request.reply(new Response('', { status: 500 })) : spent(20, 60)(request)
+    await worker!.command('refresh-all')
+    assert.equal(bar('claude').text, failing === 'claude' ? 'Claude $12.34 / ≈$87.66 · 서버 오류' : 'Claude $20.00 / ≈$80.00')
+    assert.equal(bar('openai').text, failing === 'openai' ? 'OpenAI $50.00 / ≈$50.00 · 서버 오류' : 'OpenAI $60.00 / ≈$40.00')
+    assert.equal(refreshItem().tone, 'neutral')
+    await worker!.deactivate()
+  }
+})
+
+test('전체 새로고침은 키가 없는 쪽을 건너뛰고 설정 패널을 열지 않는다', async () => {
+  await start({ secrets: { 'openai-admin-key': OPENAI_KEY } })
+  answer = spent(20, 60)
+  assert.equal(await worker!.command('refresh-all'), 'Claude 키 설정 · OpenAI $60.00 / ≈$40.00')
+  assert.deepEqual([asked('claude'), asked('openai')], [0, 2])
+  await worker!.request('meter.deleteKey', { service: 'openai' })
+  await settle()
+  assert.equal(await worker!.command('refresh-all'), 'Claude 키 설정 · OpenAI 키 설정')
+  assert.equal(requests.length, 2)
+  assert.ok(!JSON.stringify(worker!.host.callsOf('statusBar.update')).includes('열지 못했습니다'))
 })
 
 test('10분마다 조회하고 그 전에는 하지 않는다', async () => {

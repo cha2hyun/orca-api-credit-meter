@@ -21,7 +21,8 @@
     "commands": [
       { "id": "open-settings", "title": "API 크레딧: 설정 열기" },
       { "id": "press-claude", "title": "API 크레딧: Claude 새로고침" },
-      { "id": "press-openai", "title": "API 크레딧: OpenAI 새로고침" }
+      { "id": "press-openai", "title": "API 크레딧: OpenAI 새로고침" },
+      { "id": "refresh-all", "title": "API 크레딧: 전체 새로고침" }
     ],
     "statusBarItems": [
       {
@@ -35,6 +36,12 @@
         "text": "OpenAI 확인 중…",
         "tooltip": "OpenAI API 지출을 확인하는 중입니다.",
         "command": "press-openai"
+      },
+      {
+        "id": "refresh",
+        "icon": "refresh",
+        "tooltip": "전체 새로고침",
+        "command": "refresh-all"
       },
       {
         "id": "settings",

@@ -20,9 +20,10 @@ const DONE: Outcome = { ok: true }
 let stop: (() => void) | undefined
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
-  const drawn = new Map<ServiceId, string>()
+  const drawn = new Map<ServiceId | 'refresh', string>()
   let encryption = await encryptionAvailable()
   let saving = 0
+  let refreshing: Promise<unknown> | undefined
 
   const meterFor = (service: ServiceId): Meter =>
     new Meter(service, () => orca.secrets.get(SECRET_NAMES[service]), changed)
@@ -43,7 +44,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  function draw(id: ServiceId, { text, tone, tooltip }: ServiceView): void {
+  function drawRefresh(): void {
+    draw(
+      'refresh',
+      refreshing
+        ? { tone: 'accent', tooltip: 'Claude와 OpenAI를 새로고침하는 중' }
+        : { tone: 'neutral', tooltip: '전체 새로고침' }
+    )
+  }
+
+  function draw(
+    id: ServiceId | 'refresh',
+    { text, tone, tooltip }: Pick<ServiceView, 'tone' | 'tooltip'> & { text?: string }
+  ): void {
     const signature = JSON.stringify([text, tone, tooltip])
     if (drawn.get(id) === signature) {
       return
@@ -88,9 +101,21 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return meter.hasNoKey ? openSettings(service) : meter.view().text
   }
 
+  /** 한쪽이 늦어 기다리는 동안 또 눌러도, 먼저 끝난 쪽을 다시 조회하지 않고 같은 새로고침을 기다린다. */
+  async function refreshAll(): Promise<string> {
+    refreshing ??= Promise.all(SERVICE_IDS.map((service) => meters[service].refresh())).finally(() => {
+      refreshing = undefined
+      drawRefresh()
+    })
+    drawRefresh()
+    await refreshing
+    return SERVICE_IDS.map((service) => meters[service].view().text).join(' · ')
+  }
+
   orca.commands.register('open-settings', () => openSettings('settings'))
   orca.commands.register('press-claude', () => press('claude'))
   orca.commands.register('press-openai', () => press('openai'))
+  orca.commands.register('refresh-all', refreshAll)
 
   orca.panels.handle('meter.state', async () => {
     encryption = await encryptionAvailable()
