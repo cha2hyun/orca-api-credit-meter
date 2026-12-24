@@ -6,6 +6,7 @@ import {
   Card,
   Collapsible,
   Field,
+  Grid,
   Heading,
   Input,
   KeyValue,
@@ -13,13 +14,17 @@ import {
   plugin,
   read,
   Row,
+  Select,
   set,
+  settings,
   Spinner,
   Stack,
+  Switch,
   Text,
   update,
   type PanelContext
 } from 'orca'
+import { AMOUNT_OPTIONS, PROVIDER_OPTIONS, type DisplaySettings } from './display'
 import {
   SERVICE_IDS,
   SERVICE_NAMES,
@@ -63,6 +68,7 @@ const initialUi: ServiceUi = {
 }
 const meterState = atom<MeterState | null>(null)
 const loadFailed = atom(false)
+const displayFailed = atom(false)
 const ui = { claude: atom(initialUi), openai: atom(initialUi) }
 
 // 입력 중인 키. atom에 두면 렌더 트리와 개발용 상태 보존에 실리므로 일반 변수에만 둔다.
@@ -150,12 +156,7 @@ export default function Panel() {
   return (
     <Stack gap="lg">
       <Heading level={1}>API 크레딧 설정</Heading>
-      <Callout tone="neutral" icon="info" title="잔액은 추정치입니다">
-        <Text size="sm">
-          월 예산에서 이번 주기 API 지출을 뺀 값입니다. 두 제공사 모두 실제 크레딧 잔액을 알려 주는 API가
-          없습니다. 지출 집계는 크레딧 차감과 기준이 다르고 늦게 반영되어 실제 잔액과 다를 수 있습니다.
-        </Text>
-      </Callout>
+      <DisplayCard state={state} />
       {state.encryption ? null : (
         <Callout tone="danger" title="키를 저장할 수 없습니다">
           <Text size="sm">
@@ -172,6 +173,71 @@ export default function Panel() {
         />
       ))}
     </Stack>
+  )
+}
+
+async function changeDisplay(key: keyof DisplaySettings, value: string | boolean): Promise<void> {
+  set(displayFailed, false)
+  try {
+    // Orca 환경설정과 같은 값을 쓴다. 워커가 두 서비스의 새 표시를 함께 보내 준다.
+    await settings.set(key, value)
+  } catch {
+    set(displayFailed, true)
+  }
+}
+
+function DisplayCard({ state }: { state: MeterState }) {
+  const { display, services } = state
+  return (
+    <Card title="상태바 표시">
+      <Stack gap="md">
+        <Row gap="lg" wrap>
+          {SERVICE_IDS.map((service) => {
+            const { text, tone } = services[service]
+            return display.largeNumbers ? (
+              <Heading key={service} level={1}>{text.normalize('NFKC')}</Heading>
+            ) : (
+              <Text key={service} tone={tone} weight="medium">{text}</Text>
+            )
+          })}
+        </Row>
+        <Grid minItemWidth="sm" gap="sm">
+          <Select
+            label="표시 항목"
+            value={display.displayAmount}
+            options={AMOUNT_OPTIONS}
+            onChange={(value) => changeDisplay('displayAmount', value)}
+          />
+          <Select
+            label="서비스 표시"
+            value={display.displayProvider}
+            options={PROVIDER_OPTIONS}
+            onChange={(value) => changeDisplay('displayProvider', value)}
+          />
+        </Grid>
+        <Row gap="lg" wrap>
+          <Switch
+            label="남은 일수 표시"
+            checked={display.showRenewalDays}
+            onChange={(checked) => changeDisplay('showRenewalDays', checked)}
+          />
+          <Switch
+            label="숫자 크게 보기"
+            checked={display.largeNumbers}
+            onChange={(checked) => changeDisplay('largeNumbers', checked)}
+          />
+        </Row>
+        {display.largeNumbers ? (
+          <Text size="xs" muted>상태바는 글자 크기가 고정되어 숫자를 굵게 표시합니다.</Text>
+        ) : null}
+        {read(displayFailed) ? (
+          <Callout tone="danger">표시 설정을 저장하지 못했습니다. 다시 시도하세요.</Callout>
+        ) : null}
+        <Text size="xs" muted>
+          ≈는 월 예산에서 사용액을 뺀 추정 잔액입니다. 실제 잔액과 다를 수 있습니다.
+        </Text>
+      </Stack>
+    </Card>
   )
 }
 

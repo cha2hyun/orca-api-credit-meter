@@ -1,4 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { displayFromSettings } from '../src/display'
 import {
   SERVICE_IDS,
   SERVICE_NAMES,
@@ -23,6 +24,7 @@ let stop: (() => void) | undefined
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const drawn = new Map<ServiceId, string>()
   let encryption = await encryptionAvailable()
+  let display = displayFromSettings({})
   let saving = 0
   let refreshing: Promise<unknown> | undefined
   let today = kstDay(Date.now())
@@ -34,7 +36,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   function state(): MeterState {
     return {
       encryption,
-      services: { claude: meters.claude.view(), openai: meters.openai.view() }
+      display,
+      services: { claude: meters.claude.view(display), openai: meters.openai.view(display) }
     }
   }
 
@@ -66,8 +69,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  async function loadSettings(): Promise<void> {
+  async function loadSettings(key?: string): Promise<void> {
     const settings = await orca.settings.get()
+    display = displayFromSettings(settings)
+    // 표시 방식만 바꿀 때는 기존 조회 결과를 그대로 쓴다.
+    if (key && Object.hasOwn(display, key)) {
+      changed()
+      return
+    }
     for (const service of SERVICE_IDS) {
       meters[service].setForm(formFromSettings(service, settings))
     }
@@ -88,7 +97,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   async function press(service: ServiceId): Promise<string | undefined> {
     const meter = meters[service]
     await meter.refresh()
-    return meter.hasNoKey ? openSettings(service) : meter.view().text
+    return meter.hasNoKey ? openSettings(service) : meter.view(display).text
   }
 
   /** 한쪽이 늦어 기다리는 동안 또 눌러도, 먼저 끝난 쪽을 다시 조회하지 않고 같은 새로고침을 기다린다. */
@@ -97,7 +106,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       refreshing = undefined
     })
     await refreshing
-    return SERVICE_IDS.map((service) => meters[service].view().text).join(' · ')
+    return SERVICE_IDS.map((service) => meters[service].view(display).text).join(' · ')
   }
 
   orca.commands.register('open-settings', () => openSettings('settings'))
@@ -163,12 +172,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   })
 
-  const settingsChanged = orca.settings.onDidChange(() => {
+  const settingsChanged = orca.settings.onDidChange(({ key }) => {
     // 여러 값을 차례로 저장하는 동안의 중간 조합으로는 조회하지 않는다.
     if (saving > 0) {
       return
     }
-    loadSettings().catch(() => orca.log('설정을 읽지 못했습니다.'))
+    loadSettings(key).catch(() => orca.log('설정을 읽지 못했습니다.'))
   })
   const timer = setInterval(() => {
     SERVICE_IDS.forEach((service) => meters[service].tick())

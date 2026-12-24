@@ -1,4 +1,6 @@
 // 설정 패널과 워커가 함께 쓰는 계약. 저장된 키 값은 어떤 응답에도 들어가지 않는다.
+import type { DisplaySettings } from './display'
+
 export type ServiceId = 'claude' | 'openai'
 export const SERVICE_IDS: readonly ServiceId[] = ['claude', 'openai']
 export const SERVICE_NAMES: Record<ServiceId, string> = { claude: 'Claude', openai: 'OpenAI' }
@@ -24,7 +26,11 @@ export type ServiceView = {
   form: SettingsForm
 }
 
-export type MeterState = { encryption: boolean; services: Record<ServiceId, ServiceView> }
+export type MeterState = {
+  encryption: boolean
+  display: DisplaySettings
+  services: Record<ServiceId, ServiceView>
+}
 
 export type Outcome = { ok: true } | { ok: false; message: string }
 

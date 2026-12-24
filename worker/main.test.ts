@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { mock } from 'node:test'
-import { afterEach, assert, beforeEach, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { afterEach, assert, beforeEach, hostError, mockHost, mount, mountWorker, test, type TestWorker } from 'orca/testing'
+import { AMOUNT_OPTIONS, PROVIDER_OPTIONS, displayFromSettings } from '../src/display'
+import * as panelModule from '../src/panel'
 import type { MeterState, ServiceId } from '../src/protocol'
 import { MINUTE, parseKst } from './cycle'
 import * as main from './main'
@@ -13,7 +15,7 @@ const NOW = '2030-12-18 12:00'
 // 실제 Orca는 매니페스트 기본값을 합쳐 주지만 모의 호스트는 그러지 않는다.
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
 const DEFAULTS = Object.fromEntries(
-  manifest.contributes.settings.map((setting: { key: string; default: string | number }) => [setting.key, setting.default])
+  manifest.contributes.settings.map((setting: { key: string; default: string | number | boolean }) => [setting.key, setting.default])
 )
 // 기본값과 다른 갱신일로 주기 경계를 시험한다.
 const SETTINGS = {
@@ -94,6 +96,7 @@ async function pass(ms: number): Promise<void> {
   await settle()
 }
 const both = { secrets: { 'claude-admin-key': CLAUDE_KEY, 'openai-admin-key': OPENAI_KEY } }
+const detailed = { ...both, settings: { displayAmount: 'both', showRenewalDays: true } }
 const state = (): Promise<MeterState> => worker!.request('meter.state')
 type Item = { id: string; text: string; tone: string; tooltip: string }
 function bar(id: ServiceId): Item {
@@ -112,14 +115,13 @@ function assertNoKeyLeak(): void {
   }
 }
 
-test('켜지면 두 서비스를 따로 조회해 지출과 추정 잔액을 그린다', async () => {
+test('기본은 사용액만 짧게 보이고 추정 잔액과 갱신일은 마우스를 올리면 보인다', async () => {
   await start(both)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 18일 남음')
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 23일 남음')
+  assert.equal(bar('claude').text, 'Claude $12.34 사용')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 사용')
   assert.equal(bar('claude').tone, 'neutral')
-  assert.equal(bar('claude').tooltip, '클릭하여 새로고침 · 마지막 조회 12:00')
-  assert.equal(bar('openai').tooltip, '클릭하여 새로고침 · 마지막 조회 12:00')
-  // 툴팁에서 뺀 내용은 설정 패널에 있다.
+  assert.equal(bar('claude').tooltip, '$12.34 사용 · 추정 잔액 ≈$87.66 · 갱신까지 18일\n클릭하여 새로고침 · 마지막 조회 12:00')
+  assert.equal(bar('openai').tooltip, '$50.00 사용 · 추정 잔액 ≈$50.00 · 갱신까지 23일\n클릭하여 새로고침 · 마지막 조회 12:00')
   assert.deepEqual((await state()).services.claude.details, [
     { label: '이번 주기', value: '2030-12-18 00:00 ~ 2031-01-05 14:20 KST' },
     { label: '월 예산', value: '$100.00' },
@@ -131,6 +133,68 @@ test('켜지면 두 서비스를 따로 조회해 지출과 추정 잔액을 그
   ])
   assert.deepEqual(worker!.refusals, [])
   assertNoKeyLeak()
+})
+
+test('환경설정과 패널은 같은 선택지와 기본값을 쓰고, 모르는 표시 값은 무시한다', () => {
+  for (const [key, options] of [['displayAmount', AMOUNT_OPTIONS], ['displayProvider', PROVIDER_OPTIONS]] as const) {
+    const setting = manifest.contributes.settings.find((item: { key: string }) => item.key === key)
+    assert.deepEqual(setting.enum, options.map(({ value }) => value))
+    assert.deepEqual(setting.enumLabels, options.map(({ label }) => label))
+  }
+  assert.deepEqual(displayFromSettings({}), displayFromSettings(DEFAULTS))
+  assert.deepEqual(
+    displayFromSettings({ displayAmount: 'unknown', displayProvider: null, showRenewalDays: 'false' }),
+    displayFromSettings({})
+  )
+})
+
+test('표시를 바꾸면 재조회 없이 두 서비스가 바뀌고 저장한 조합은 재시작 후에도 유지된다', async () => {
+  let initial: MeterState
+  const running = await start({ ...both, requests: { 'meter.state': () => initial } })
+  initial = await state()
+  const panel = await mount(panelModule, { host: running.host })
+  try {
+    for (const [value, expected] of [
+      ['compact', 'Claude $12.34'],
+      ['balance', 'Claude 잔액 ≈$87.66'],
+      ['percent', 'Claude 12.3% 사용'],
+      ['both', 'Claude $12.34 / ≈$87.66'],
+      ['spent', 'Claude $12.34 사용']
+    ]) {
+      await panel.select({ label: '표시 항목' }, value)
+      await settle()
+      assert.equal(bar('claude').text, expected)
+      await panel.post('meter.changed', await state())
+    }
+    await panel.select({ label: '서비스 표시' }, 'both')
+    await settle()
+    assert.equal(bar('claude').text, '✳︎ Claude $12.34 사용')
+    await panel.select({ label: '서비스 표시' }, 'icon')
+    await panel.toggle({ label: '남은 일수 표시' })
+    await panel.toggle({ label: '숫자 크게 보기' })
+    await settle()
+    assert.equal(bar('claude').text, '✳︎ $𝟭𝟮.𝟯𝟰 사용 · 18일')
+    assert.equal(bar('openai').text, '❁ $𝟱𝟬.𝟬𝟬 사용 · 23일')
+    assert.match(bar('openai').tooltip, /^OpenAI · \$50.00 사용 · 추정 잔액 ≈\$50.00/)
+    assert.equal(requests.length, 2)
+    assert.deepEqual(running.refusals, [])
+    assertNoKeyLeak()
+  } finally {
+    await panel.unmount()
+  }
+  const { settings } = running.host.data()
+  await running.deactivate()
+  await start({ ...both, settings: displayFromSettings(settings) })
+  assert.equal(bar('openai').text, '❁ $𝟱𝟬.𝟬𝟬 사용 · 23일')
+})
+
+test('아이콘만 표시할 때에도 조회 실패와 키 등록 안내를 서비스별로 구분한다', async () => {
+  answer = (request) => request.reply(new Response('', { status: 403 }))
+  await start({ secrets: { 'claude-admin-key': CLAUDE_KEY }, settings: { displayProvider: 'icon' } })
+  assert.equal(bar('claude').text, '✳︎ 권한 없음')
+  assert.match(bar('claude').tooltip, /^Claude · 조회 실패/)
+  assert.equal(bar('openai').text, '❁ 키 설정')
+  assert.match(bar('openai').tooltip, /^OpenAI · 키 없음/)
 })
 
 test('키가 없으면 요청하지 않고 0달러 대신 키 설정을 보인다', async () => {
@@ -160,7 +224,7 @@ test('설치 직후 기본 설정에서는 키를 기다릴 뿐 요청도 오류
 test('등록된 항목을 누르면 바로 다시 조회한다', async () => {
   await start(both)
   answer = spent(20, 50)
-  assert.equal(await worker!.command('press-claude'), 'Claude $20.00 / ≈$80.00 · 18일 남음')
+  assert.equal(await worker!.command('press-claude'), 'Claude $20.00 사용')
   assert.equal(requests.filter(({ service }) => service === 'claude').length, 2)
   assert.equal(requests.filter(({ service }) => service === 'openai').length, 1)
 })
@@ -172,7 +236,7 @@ test('상태바에는 두 금액과 톱니바퀴만 있고, 전체 새로고침�
   await start(both)
   assert.equal(
     await worker!.command('refresh-all'),
-    'Claude $12.34 / ≈$87.66 · 18일 남음 · OpenAI $50.00 / ≈$50.00 · 23일 남음'
+    'Claude $12.34 사용 · OpenAI $50.00 사용'
   )
   assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
   // 없어진 항목을 갱신하면 Orca가 거절한다.
@@ -188,15 +252,15 @@ test('전체 새로고침은 기존 금액을 둔 채 두 서비스를 함께 �
   const pressed = worker!.command('refresh-all')
   await settle()
   assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 18일 남음')
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 23일 남음')
-  assert.equal(bar('claude').tooltip, '조회하는 중 · 마지막 조회 12:00')
-  assert.equal(bar('openai').tooltip, '조회하는 중 · 마지막 조회 12:00')
+  assert.equal(bar('claude').text, 'Claude $12.34 사용')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 사용')
+  assert.equal(bar('claude').tooltip.split('\n').at(-1), '조회하는 중 · 마지막 조회 12:00')
+  assert.equal(bar('openai').tooltip.split('\n').at(-1), '조회하는 중 · 마지막 조회 12:00')
   requests.slice(2).forEach(spent(20, 60))
-  assert.equal(await pressed, 'Claude $20.00 / ≈$80.00 · 18일 남음 · OpenAI $60.00 / ≈$40.00 · 23일 남음')
-  assert.equal(bar('claude').text, 'Claude $20.00 / ≈$80.00 · 18일 남음')
-  assert.equal(bar('openai').text, 'OpenAI $60.00 / ≈$40.00 · 23일 남음')
-  assert.equal(bar('claude').tooltip, '클릭하여 새로고침 · 마지막 조회 12:00')
+  assert.equal(await pressed, 'Claude $20.00 사용 · OpenAI $60.00 사용')
+  assert.equal(bar('claude').text, 'Claude $20.00 사용')
+  assert.equal(bar('openai').text, 'OpenAI $60.00 사용')
+  assert.equal(bar('claude').tooltip.split('\n').at(-1), '클릭하여 새로고침 · 마지막 조회 12:00')
   assertNoKeyLeak()
 })
 
@@ -215,12 +279,12 @@ test('전체 연타와 개별·패널·자동 갱신이 겹쳐도 서비스마�
   // Claude만 끝나고 OpenAI를 기다리는 동안 또 눌러도 Claude를 다시 조회하지 않는다.
   requests.filter(({ service }) => service === 'claude').at(-1)?.reply(claudeSpent(20))
   await settle()
-  assert.equal(bar('claude').text, 'Claude $20.00 / ≈$80.00 · 18일 남음')
+  assert.equal(bar('claude').text, 'Claude $20.00 사용')
   pressed.push(worker!.command('refresh-all'))
   await settle()
   assert.deepEqual([asked('claude'), asked('openai')], [2, 2])
-  assert.equal(bar('claude').tooltip, '클릭하여 새로고침 · 마지막 조회 12:11')
-  assert.equal(bar('openai').tooltip, '조회하는 중 · 마지막 조회 12:00')
+  assert.equal(bar('claude').tooltip.split('\n').at(-1), '클릭하여 새로고침 · 마지막 조회 12:11')
+  assert.equal(bar('openai').tooltip.split('\n').at(-1), '조회하는 중 · 마지막 조회 12:00')
 
   requests.filter(({ service }) => service === 'openai').at(-1)?.reply(openaiSpent(60))
   await Promise.all([...pressed, fromPanel])
@@ -247,9 +311,9 @@ test('전체 새로고침에서 한쪽이 실패해도 다른 쪽은 갱신하�
     answer = (request) =>
       request.service === failing ? request.reply(new Response('', { status: 500 })) : spent(20, 60)(request)
     await worker!.command('refresh-all')
-    assert.equal(bar('claude').text, failing === 'claude' ? 'Claude $12.34 / ≈$87.66 · 18일 남음 · 서버 오류' : 'Claude $20.00 / ≈$80.00 · 18일 남음')
-    assert.equal(bar('openai').text, failing === 'openai' ? 'OpenAI $50.00 / ≈$50.00 · 23일 남음 · 서버 오류' : 'OpenAI $60.00 / ≈$40.00 · 23일 남음')
-    assert.equal(bar(failing).tooltip, '갱신 실패 · 클릭하여 다시 시도 · 마지막 조회 12:00')
+    assert.equal(bar('claude').text, failing === 'claude' ? 'Claude $12.34 사용 · 서버 오류' : 'Claude $20.00 사용')
+    assert.equal(bar('openai').text, failing === 'openai' ? 'OpenAI $50.00 사용 · 서버 오류' : 'OpenAI $60.00 사용')
+    assert.equal(bar(failing).tooltip.split('\n').at(-1), '갱신 실패 · 클릭하여 다시 시도 · 마지막 조회 12:00')
     await worker!.deactivate()
   }
 })
@@ -257,7 +321,7 @@ test('전체 새로고침에서 한쪽이 실패해도 다른 쪽은 갱신하�
 test('전체 새로고침은 키가 없는 쪽을 건너뛰고 설정 패널을 열지 않는다', async () => {
   await start({ secrets: { 'openai-admin-key': OPENAI_KEY } })
   answer = spent(20, 60)
-  assert.equal(await worker!.command('refresh-all'), 'Claude 키 설정 · OpenAI $60.00 / ≈$40.00 · 23일 남음')
+  assert.equal(await worker!.command('refresh-all'), 'Claude 키 설정 · OpenAI $60.00 사용')
   assert.deepEqual([asked('claude'), asked('openai')], [0, 2])
   await worker!.request('meter.deleteKey', { service: 'openai' })
   await settle()
@@ -276,7 +340,7 @@ test('10분마다 조회하고 그 전에는 하지 않는다', async () => {
 
 test('80%는 경고, 95%는 위험, 예산을 넘으면 초과금액을 보인다', async () => {
   answer = spent(79.99, 80)
-  await start(both)
+  await start(detailed)
   assert.equal(bar('claude').tone, 'neutral')
   assert.ok((await state()).services.claude.details.some(({ value }) => value === '79.9%'))
   assert.equal(bar('openai').tone, 'warning')
@@ -285,7 +349,18 @@ test('80%는 경고, 95%는 위험, 예산을 넘으면 초과금액을 보인�
   await worker!.command('press-openai')
   assert.equal(bar('claude').tone, 'danger')
   assert.equal(bar('openai').tone, 'danger')
-  assert.equal(bar('openai').text, 'OpenAI $112.35 / ≈$0.00 (초과 $12.35) · 23일 남음')
+  assert.equal(bar('openai').text, 'OpenAI $112.35 / ≈$0.00 (초과 $12.35) · 23일')
+})
+
+test('간결하게 표시해도 초과 경고와 실패 사유는 보이고 툴팁에서 초과액을 확인할 수 있다', async () => {
+  answer = spent(104.23, 0)
+  await start({ ...both, settings: { displayAmount: 'compact', displayProvider: 'icon' } })
+  assert.equal(bar('openai').text, '❁ $0.00')
+  answer = (request) => request.reply(new Response('', { status: 500 }))
+  await worker!.command('press-claude')
+  assert.equal(bar('claude').tone, 'danger')
+  assert.equal(bar('claude').text, '✳︎ $104.23 · 초과 · 서버 오류')
+  assert.ok(bar('claude').tooltip.includes('추정 잔액 ≈$0.00 (초과 $4.23)'))
 })
 
 test('한쪽이 실패해도 다른 쪽은 그대로다', async () => {
@@ -297,7 +372,7 @@ test('한쪽이 실패해도 다른 쪽은 그대로다', async () => {
   assert.equal(bar('claude').text, 'Claude 키 만료·무효')
   assert.equal(bar('claude').tone, 'warning')
   assert.equal(bar('claude').tooltip, '조회 실패 · 톱니바퀴에서 키 확인')
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 23일 남음')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 사용')
   assert.match(String((await state()).services.claude.problem), /만료/)
   assertNoKeyLeak()
 })
@@ -307,11 +382,11 @@ test('갱신에 실패하면 이전 값에 실패를 표시하고 오프라인�
   const online = globalThis.fetch
   globalThis.fetch = () => Promise.reject(new TypeError('fetch failed'))
   await pass(10 * MINUTE)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 18일 남음 · 오프라인')
-  assert.equal(bar('claude').tooltip, '갱신 실패 · 클릭하여 다시 시도 · 마지막 조회 12:00')
+  assert.equal(bar('claude').text, 'Claude $12.34 사용 · 오프라인')
+  assert.equal(bar('claude').tooltip.split('\n').at(-1), '갱신 실패 · 클릭하여 다시 시도 · 마지막 조회 12:00')
   globalThis.fetch = online
   await pass(MINUTE)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 18일 남음')
+  assert.equal(bar('claude').text, 'Claude $12.34 사용')
 })
 
 test('아직 집계되지 않았으면 0달러로 보이지 않는다', async () => {
@@ -324,11 +399,11 @@ test('아직 집계되지 않았으면 0달러로 보이지 않는다', async ()
   await start(both)
   assert.equal(bar('claude').text, 'Claude 집계 전')
   assert.equal(bar('openai').text, 'OpenAI 집계 전')
-  assert.equal(bar('claude').tooltip, '클릭하여 새로고침 · 마지막 조회 12:00')
+  assert.equal(bar('claude').tooltip.split('\n').at(-1), '클릭하여 새로고침 · 마지막 조회 12:00')
 })
 
 test('주기가 바뀌면 이전 주기 금액과 경계에 걸친 늦은 응답을 버린다', async () => {
-  await start(both)
+  await start(detailed)
   answer = () => undefined
   mock.timers.setTime(kst('2031-01-05 14:19'))
   await pass(MINUTE / 2)
@@ -342,46 +417,46 @@ test('주기가 바뀌면 이전 주기 금액과 경계에 걸친 늦은 응답
   assert.equal(bar('claude').text, 'Claude 집계 전')
   answer = (request) => request.reply(claudeSpent(3, '2031-01-05T05:30:00Z'))
   await pass(10 * MINUTE)
-  assert.equal(bar('claude').text, 'Claude $3.00 / ≈$97.00 · 31일 남음')
+  assert.equal(bar('claude').text, 'Claude $3.00 / ≈$97.00 · 31일')
   assert.ok((await state()).services.claude.details[0].value.startsWith('2031-01-05 14:20 ~'))
 })
 
 test('남은 날수는 서비스마다 다음 갱신일까지 한국 날짜로 세고, 자정에 조회 없이 바뀐다', async () => {
   mock.timers.setTime(kst('2030-12-31 23:55'))
-  await start(both)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 5일 남음')
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 10일 남음')
+  await start(detailed)
+  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 5일')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 10일')
   await pass(5 * MINUTE - 15_000)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 5일 남음')
+  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 5일')
   const posts = worker!.posts.length
   await pass(15_000)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 4일 남음')
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 9일 남음')
-  assert.equal(bar('claude').tooltip, '클릭하여 새로고침 · 마지막 조회 12-31 23:55')
+  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 4일')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 9일')
+  assert.equal(bar('claude').tooltip.split('\n').at(-1), '클릭하여 새로고침 · 마지막 조회 12-31 23:55')
   assert.equal(requests.length, 2)
   assert.equal(worker!.posts.length, posts + 1)
 })
 
 test('갱신 당일에는 갱신 시각 전까지 오늘 갱신으로 보인다', async () => {
   mock.timers.setTime(kst('2031-01-04 23:59'))
-  await start(both)
-  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 1일 남음')
+  await start(detailed)
+  assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 1일')
   await pass(MINUTE)
   assert.equal(bar('claude').text, 'Claude $12.34 / ≈$87.66 · 오늘 갱신')
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 5일 남음')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 5일')
 })
 
 test('자정에 갱신되는 서비스는 오늘 갱신 없이 바로 새 주기로 센다', async () => {
   mock.timers.setTime(kst('2031-01-09 23:59'))
-  await start(both)
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 1일 남음')
+  await start(detailed)
+  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$50.00 · 1일')
   const bucket = { start_time: kst('2031-01-10 00:00') / 1000, results: [{ amount: { value: 2, currency: 'usd' } }] }
   answer = (request) =>
     request.reply(
       request.service === 'claude' ? claudeSpent(12.34) : Response.json({ data: [bucket], has_more: false, next_page: null })
     )
   await pass(MINUTE)
-  assert.equal(bar('openai').text, 'OpenAI $2.00 / ≈$98.00 · 31일 남음')
+  assert.equal(bar('openai').text, 'OpenAI $2.00 / ≈$98.00 · 31일')
 })
 
 test('잠자기로 주기를 넘긴 직후에는 이전 금액이나 음수 날수를 내놓지 않는다', async () => {
@@ -408,7 +483,7 @@ test('키를 바꾸면 이전 키의 늦은 응답을 버린다', async () => {
   next?.reply(claudeSpent(5))
   old.reply(claudeSpent(99))
   await settle()
-  assert.equal(bar('claude').text, 'Claude $5.00 / ≈$95.00 · 18일 남음')
+  assert.equal(bar('claude').text, 'Claude $5.00 사용')
   assert.equal(worker!.host.data().secrets['claude-admin-key'], NEW_KEY)
   assertNoKeyLeak()
 })
@@ -456,12 +531,12 @@ test('보안 저장소를 읽지 못하면 키 없음과 구분한다', async ()
 })
 
 test('예산만 바꾸면 다시 계산만 하고, 갱신일을 바꾸면 새 주기로 다시 조회한다', async () => {
-  await start(both)
+  await start(detailed)
   const form = (await state()).services.openai.form
   assert.deepEqual(form, { budget: '100', day: '10', time: '00:00', firstGrantStart: '' })
   await worker!.request('meter.saveSettings', { service: 'openai', form: { ...form, budget: '60' } })
   await settle()
-  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$10.00 · 23일 남음')
+  assert.equal(bar('openai').text, 'OpenAI $50.00 / ≈$10.00 · 23일')
   assert.equal(bar('openai').tone, 'warning')
   assert.equal(requests.length, 2)
   await worker!.request('meter.saveSettings', { service: 'openai', form: { ...form, day: '15', time: '9:30' } })
@@ -495,13 +570,13 @@ test('첫 지급 시작 전이면 조회하지 않는다', async () => {
 })
 
 test('금액이 아주 크면 남은 날수를 빼서 실패 이유까지 길이 제한 안에 든다', async () => {
-  answer = spent(98_765_432.1, 98_765_432.1)
-  await start({ ...both, settings: { claudeBudgetUsd: 1_000_000, openaiBudgetUsd: 1_000_000 } })
+  answer = spent(998_765_432.1, 998_765_432.1)
+  await start({ ...both, settings: { ...detailed.settings, largeNumbers: true, claudeBudgetUsd: 1_000_000, openaiBudgetUsd: 1_000_000 } })
   globalThis.fetch = () => Promise.reject(new TypeError('fetch failed'))
   await pass(10 * MINUTE)
   for (const service of ['claude', 'openai'] as const) {
     assert.ok(bar(service).text.length <= TEXT_LIMIT)
-    assert.ok(bar(service).text.endsWith('$97,765,432.10) · 오프라인'), bar(service).text)
+    assert.ok(bar(service).text.endsWith('$997,765,432.10) · 오프라인'), bar(service).text)
   }
   assert.deepEqual(worker!.refusals, [])
 })

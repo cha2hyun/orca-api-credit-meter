@@ -1,10 +1,11 @@
 // `orca plugin check`가 그리는 장면. 키 없이 응답을 흉내 내므로 네트워크 요청이 없다.
 import { defineCheck } from 'orca/testing'
+import { displayFromSettings } from './display'
 import type { MeterState, ServiceView } from './protocol'
 
 const base: ServiceView = {
   keyState: 'registered',
-  text: 'Claude $42.17 / ≈$57.83 · 12일 남음',
+  text: 'Claude $42.17 사용',
   tone: 'neutral',
   tooltip: '',
   details: [
@@ -31,6 +32,18 @@ const answer = (state: MeterState) => ({ requests: { 'meter.state': () => state 
 
 export default defineCheck({
   'no-keys': {},
-  'spent-and-expired': answer({ encryption: true, services: { claude: base, openai: expired } }),
+  'spent-and-expired': answer({
+    encryption: true,
+    display: displayFromSettings({}),
+    services: { claude: base, openai: expired }
+  }),
+  'large-icons': answer({
+    encryption: true,
+    display: displayFromSettings({ displayAmount: 'both', displayProvider: 'icon', largeNumbers: true, showRenewalDays: true }),
+    services: {
+      claude: { ...base, text: '✳︎ $𝟰𝟮.𝟭𝟳 / ≈$𝟱𝟳.𝟴𝟯 · 12일' },
+      openai: { ...expired, text: '❁ 키 만료·무효' }
+    }
+  }),
   'no-encryption': { results: { 'secrets.protection': { status: 'unavailable' } } }
 })

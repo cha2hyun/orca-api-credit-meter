@@ -3,8 +3,8 @@
   "execution": "trusted-worker",
   "id": "api-credit-meter",
   "name": "API 크레딧 미터",
-  "version": "1.0.0",
-  "description": "Claude와 OpenAI API의 이번 결제 주기 지출과 추정 잔액을 상태바에 표시합니다. 추정 잔액은 월 예산에서 지출을 뺀 값이며 실제 크레딧 잔액이 아닙니다.",
+  "version": "1.1.0",
+  "description": "Claude와 OpenAI API의 사용액, 추정 잔액, 소진율을 골라 상태바에 표시합니다. 추정 잔액은 월 예산에서 이번 주기 지출을 뺀 값입니다.",
   "engines": { "orca": ">=1.4.248" },
   "main": "worker/main.ts",
   "capabilities": [{ "kind": "secrets:own" }, { "kind": "settings:own" }],
@@ -45,6 +45,37 @@
       }
     ],
     "settings": [
+      {
+        "key": "displayAmount",
+        "title": "상태바 표시 항목",
+        "description": "추정 잔액(≈)은 월 예산에서 사용액을 뺀 값입니다.",
+        "type": "string",
+        "default": "spent",
+        "enum": ["spent", "compact", "balance", "both", "percent"],
+        "enumLabels": ["사용액", "금액만 간결하게", "추정 잔액", "사용액 + 잔액", "예산 소진율"]
+      },
+      {
+        "key": "displayProvider",
+        "title": "상태바 서비스 표시",
+        "description": "✳︎ Claude · ❁ OpenAI",
+        "type": "string",
+        "default": "name",
+        "enum": ["name", "icon", "both"],
+        "enumLabels": ["이름", "아이콘 (✳︎ ❁)", "아이콘 + 이름"]
+      },
+      {
+        "key": "showRenewalDays",
+        "title": "갱신까지 남은 일수 표시",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "largeNumbers",
+        "title": "숫자 크게 보기",
+        "description": "상태바에서는 숫자를 굵게 강조하고 설정 패널에서는 더 크게 표시합니다.",
+        "type": "boolean",
+        "default": false
+      },
       {
         "key": "claudeBudgetUsd",
         "title": "Claude 월 예산 (USD)",

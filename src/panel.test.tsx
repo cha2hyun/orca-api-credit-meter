@@ -1,4 +1,5 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { displayFromSettings } from './display'
 import * as panelModule from './panel'
 import type { MeterState, ServiceView } from './protocol'
 
@@ -18,6 +19,7 @@ const view = (change: Partial<ServiceView> = {}): ServiceView => ({
 })
 const state = (change: Partial<ServiceView> = {}, encryption = true): MeterState => ({
   encryption,
+  display: displayFromSettings({}),
   services: { claude: view(change), openai: view() }
 })
 
@@ -40,6 +42,25 @@ async function open(initial: MeterState, saveKey: () => unknown = () => ({ ok: t
   return { panel, sent, host }
 }
 const claudeKey = { label: 'Claude Admin API Key' }
+
+test('표시 옵션은 한 항목씩 바로 저장하고, 워커에서 받아 온 값과 큰 글씨를 미리 보여 준다', async () => {
+  const { panel, host } = await open(state())
+  assert.equal(panel.valueOf({ label: '표시 항목' }), 'spent')
+  assert.equal(panel.valueOf({ label: '서비스 표시' }), 'name')
+  await panel.select({ label: '표시 항목' }, 'balance')
+  await panel.select({ label: '서비스 표시' }, 'icon')
+  await panel.toggle({ label: '남은 일수 표시' })
+  await panel.toggle({ label: '숫자 크게 보기' })
+  const display = { displayAmount: 'balance', displayProvider: 'icon', showRenewalDays: true, largeNumbers: true }
+  assert.deepEqual(host.data().settings, display)
+  await panel.post('meter.changed', {
+    ...state({ text: '✳︎ 잔액 ≈$𝟱𝟳.𝟴𝟯 · 12일' }),
+    display: displayFromSettings(display)
+  })
+  assert.equal(panel.valueOf({ label: '표시 항목' }), 'balance')
+  assert.ok(panel.find({ type: 'Heading', text: '✳︎ 잔액 ≈$57.83 · 12일' }))
+  assert.deepEqual([panel.errors, panel.warnings, panel.refusals], [[], [], []])
+})
 
 test('키는 가려진 칸에 입력하고, 저장하면 칸이 비며 화면 어디에도 남지 않는다', async () => {
   const { panel, sent, host } = await open(state())

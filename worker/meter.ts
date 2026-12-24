@@ -1,4 +1,5 @@
 // 서비스 하나의 조회 상태. 두 서비스는 각자 하나씩 가지며 서로의 실패나 지연에 영향받지 않는다.
+import type { DisplaySettings } from '../src/display'
 import type { ServiceId, ServiceView, SettingsForm } from '../src/protocol'
 import { cycleAt, MINUTE, type Cycle } from './cycle'
 import { fetchUsage, ProviderError, type FailureKind, type Usage } from './providers'
@@ -42,12 +43,12 @@ export class Meter {
     private readonly changed: () => void
   ) {}
 
-  view(): ServiceView {
+  view(display: DisplaySettings): ServiceView {
     // 잠자기에서 깬 직후처럼 tick보다 먼저 불려도 끝난 주기의 금액과 날수를 내놓지 않는다.
     this.followCycle()
     const { service, keyState, form, config, cycle, reading, failure } = this
     const querying = this.run !== null
-    return describe({ service, now: Date.now(), keyState, form, config, cycle, reading, failure, querying })
+    return describe({ service, now: Date.now(), keyState, form, config, cycle, reading, failure, querying }, display)
   }
 
   get hasNoKey(): boolean {

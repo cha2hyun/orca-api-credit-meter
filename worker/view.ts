@@ -1,4 +1,5 @@
 // 상태를 상태바 문구, 툴팁, 패널 표로 옮긴다. 모르는 값은 0이 아니라 모른다고 쓴다.
+import { serviceLabel, type DisplaySettings } from '../src/display'
 import { SERVICE_NAMES, type ServiceView, type Tone } from '../src/protocol'
 import { formatKst, kstDay } from './cycle'
 import type { MeterStatus } from './meter'
@@ -7,6 +8,7 @@ import type { FailureKind } from './providers'
 
 /** Orca가 받는 최대 길이. 넘으면 갱신이 통째로 거절되어 옛 문구가 남는다. */
 export const TEXT_LIMIT = 64
+const TOOLTIP_LIMIT = 256
 
 const FAILURES: Record<FailureKind, { short: string; detail: string }> = {
   offline: { short: '오프라인', detail: '네트워크에 연결하지 못했습니다. 1분 뒤 다시 시도합니다.' },
@@ -26,23 +28,26 @@ const FAILURES: Record<FailureKind, { short: string; detail: string }> = {
   format: { short: '응답 오류', detail: '응답 형식이 공식 문서와 달라 합계를 내지 않았습니다.' }
 }
 
-type Summary = { text: string; tone: Tone; tooltip: string; problem?: string }
+type Summary = { text: string; tone: Tone; tooltip: string; amounts?: string; problem?: string }
 
-export function describe(status: MeterStatus): ServiceView {
-  const { text, tone, tooltip, problem } = summarize(status)
+export function describe(status: MeterStatus, display: DisplaySettings): ServiceView {
+  const label = serviceLabel(status.service, display.displayProvider)
+  const { text, tone, tooltip, amounts, problem } = summarize(status, display, TEXT_LIMIT - label.length - 1)
+  const prefix = display.displayProvider === 'icon' ? `${SERVICE_NAMES[status.service]} · ` : ''
+  const fullTooltip = amounts ? `${prefix}${amounts}\n${tooltip}` : prefix + tooltip
   const failure = status.failure && FAILURES[status.failure]
   return {
     keyState: status.keyState,
-    text: `${SERVICE_NAMES[status.service]} ${text}`.slice(0, TEXT_LIMIT),
+    text: `${label} ${text}`,
     tone,
-    tooltip,
+    tooltip: fullTooltip.length <= TOOLTIP_LIMIT ? fullTooltip : prefix + tooltip,
     details: details(status),
     problem: problem ?? failure?.detail ?? null,
     form: status.form
   }
 }
 
-function summarize(status: MeterStatus): Summary {
+function summarize(status: MeterStatus, display: DisplaySettings, limit: number): Summary {
   const { keyState, config, cycle, reading, now } = status
   if (keyState === 'missing') {
     return { text: '키 설정', tone: 'accent', tooltip: '키 없음 · 클릭하여 설정 열기' }
@@ -70,21 +75,32 @@ function summarize(status: MeterStatus): Summary {
     return { text: `집계 전${suffix}`, tone: failure ? 'warning' : 'neutral', tooltip }
   }
   const { spent } = reading.usage
-  const amounts = `${formatUsd(spent)} / ${balanceText(spent, config.budget)}`
-  const text = `${amounts} · ${renewalText(now, cycle.end)}${suffix}`
-  // 금액이 아주 커서 넘치면 실패 이유가 잘리지 않게 남은 날수를 뺀다.
-  const fits = `${SERVICE_NAMES[status.service]} ${text}`.length <= TEXT_LIMIT
+  const used = formatUsd(spent)
+  const balance = balanceText(spent, config.budget)
+  const daysLeft = kstDay(cycle.end) - kstDay(now)
+  const renewal = daysLeft === 0 ? '오늘 갱신' : `${daysLeft}일`
+  const extra = roundToCent(spent) > config.budget ? ' · 초과' : ''
+  const amount = {
+    spent: `${used} 사용${extra}`,
+    compact: `${used}${extra}`,
+    balance: `잔액 ${balance}`,
+    both: `${used} / ${balance}`,
+    percent: `${percent(spent, config.budget)} 사용${extra}`
+  }[display.displayAmount]
+  const days = display.showRenewalDays ? ` · ${renewal}` : ''
+  // 상태바 글자 크기는 고정이다. 굵은 숫자는 UTF-16 두 칸이므로 길면 일반 숫자로 돌아간다.
+  const emphasized = display.largeNumbers
+    ? amount.replace(/\d/g, (digit) => String.fromCodePoint(0x1d7ec + Number(digit)))
+    : amount
+  const text = [emphasized + days, amount + days, amount, `${used} 사용${extra}`]
+    .find((candidate) => candidate.length + suffix.length <= limit)
+  const until = daysLeft === 0 ? renewal : `갱신까지 ${renewal}`
   return {
-    text: fits ? text : `${amounts}${suffix}`,
+    text: `${text ?? '금액은 설정에서 확인'}${suffix}`,
     tone: toneOf(spent, config.budget, failure !== null),
+    amounts: `${used} 사용 · 추정 잔액 ${balance} · ${until}`,
     tooltip
   }
-}
-
-/** 시각이 아니라 한국 날짜로 센다. 갱신 전날 밤이면 몇 시간 뒤라도 1일 남음이다. */
-function renewalText(now: number, end: number): string {
-  const days = kstDay(end) - kstDay(now)
-  return days === 0 ? '오늘 갱신' : `${days}일 남음`
 }
 
 /** 상태와 할 일만 쓴다. 주기, 예산, 집계 기준은 설정 패널에 있다. */
