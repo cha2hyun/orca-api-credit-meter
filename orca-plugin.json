@@ -1,0 +1,138 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "api-credit-meter",
+  "name": "API Credit Meter · API 크레딧 미터",
+  "version": "1.1.0",
+  "description": "Track Claude and OpenAI API costs in the Orca status bar. Click an amount to refresh it, or switch views to see your estimated remaining budget.",
+  "repository": "https://github.com/cha2hyun/orca-api-credit-meter",
+  "license": "MIT",
+  "cover": {
+    "path": "docs/images/cover.png",
+    "alt": "API Credit Meter in compact mode with fictional spending of $12.34 for Claude and $5.60 for OpenAI."
+  },
+  "engines": { "orca": ">=1.4.248" },
+  "main": "worker/main.ts",
+  "capabilities": [{ "kind": "secrets:own" }, { "kind": "settings:own" }],
+  "contributes": {
+    "panels": [
+      {
+        "id": "settings",
+        "title": "API 크레딧 설정",
+        "icon": "gauge",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      { "id": "open-settings", "title": "API 크레딧: 설정 열기" },
+      { "id": "press-claude", "title": "API 크레딧: Claude 새로고침" },
+      { "id": "press-openai", "title": "API 크레딧: OpenAI 새로고침" },
+      { "id": "refresh-all", "title": "API 크레딧: 전체 새로고침" }
+    ],
+    "statusBarItems": [
+      {
+        "id": "claude",
+        "text": "Claude 확인 중…",
+        "tooltip": "Claude API 지출을 확인하는 중입니다.",
+        "command": "press-claude"
+      },
+      {
+        "id": "openai",
+        "text": "OpenAI 확인 중…",
+        "tooltip": "OpenAI API 지출을 확인하는 중입니다.",
+        "command": "press-openai"
+      }
+    ],
+    "settings": [
+      {
+        "key": "displayAmount",
+        "title": "상태바 표시 항목",
+        "description": "추정 잔액(≈)은 월 예산에서 사용액을 뺀 값입니다.",
+        "type": "string",
+        "default": "spent",
+        "enum": ["spent", "compact", "balance", "both", "percent"],
+        "enumLabels": ["사용액", "금액만 간결하게", "추정 잔액", "사용액 + 잔액", "예산 소진율"]
+      },
+      {
+        "key": "displayProvider",
+        "title": "상태바 서비스 표시",
+        "description": "✳︎ Claude · ❁ OpenAI",
+        "type": "string",
+        "default": "name",
+        "enum": ["name", "icon", "both"],
+        "enumLabels": ["이름", "아이콘 (✳︎ ❁)", "아이콘 + 이름"]
+      },
+      {
+        "key": "showRenewalDays",
+        "title": "갱신까지 남은 일수 표시",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "largeNumbers",
+        "title": "숫자 크게 보기",
+        "description": "상태바에서는 숫자를 굵게 강조하고 설정 패널에서는 더 크게 표시합니다.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "claudeBudgetUsd",
+        "title": "Claude 월 예산 (USD)",
+        "type": "number",
+        "default": 100,
+        "minimum": 0.01,
+        "maximum": 1000000
+      },
+      {
+        "key": "claudeRenewalDay",
+        "title": "Claude 갱신일",
+        "description": "매월 며칠에 크레딧이 갱신되는지. 그 달에 없는 날짜면 말일로 봅니다.",
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 31
+      },
+      {
+        "key": "claudeRenewalTime",
+        "title": "Claude 갱신 시각 (KST, HH:MM)",
+        "type": "string",
+        "default": "00:00",
+        "maxLength": 5
+      },
+      {
+        "key": "claudeFirstGrantStart",
+        "title": "Claude 첫 지급 시작 (KST, YYYY-MM-DD HH:MM)",
+        "description": "크레딧을 주기 중간에 처음 받았을 때만 씁니다. 이 시각이 들어 있는 결제 주기 하나만 여기서 시작하고, 비우면 쓰지 않습니다.",
+        "type": "string",
+        "default": "",
+        "maxLength": 16
+      },
+      {
+        "key": "openaiBudgetUsd",
+        "title": "OpenAI 월 예산 (USD)",
+        "type": "number",
+        "default": 100,
+        "minimum": 0.01,
+        "maximum": 1000000
+      },
+      {
+        "key": "openaiRenewalDay",
+        "title": "OpenAI 갱신일",
+        "description": "매월 며칠에 크레딧이 갱신되는지. 그 달에 없는 날짜면 말일로 봅니다.",
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 31
+      },
+      {
+        "key": "openaiRenewalTime",
+        "title": "OpenAI 갱신 시각 (KST, HH:MM)",
+        "description": "OpenAI 비용은 UTC 하루 단위로 집계되어, 그 경계인 한국 시간 09:00을 기본값으로 둡니다.",
+        "type": "string",
+        "default": "09:00",
+        "maxLength": 5
+      }
+    ]
+  }
+}
